@@ -133,3 +133,87 @@ test('computes catalog stats, director index, and curated collections accurately
   assert.ok(collections.some((c) => c.id === 'col-remux'));
   assert.ok(collections.some((c) => c.id === 'col-multi'));
 });
+
+test('formats historical countries and TMDB languages and verifies full tmdb-cache.json consistency', async () => {
+  const {decodeCacheJson} = await import('./cacheCodec');
+  const {formatCountryName, formatLanguageName} = await import('./format');
+  const {computeFacets, remapGenresForLanguage} = await import('./filterEngine');
+
+  assert.equal(formatCountryName('SU'), 'URSS');
+  assert.equal(formatCountryName('XC'), 'Tchécoslovaquie');
+  assert.equal(formatCountryName('JP'), 'Japon');
+  assert.equal(formatLanguageName('cn'), 'Cantonais');
+  assert.equal(formatLanguageName('xx'), 'Sans dialogue');
+  assert.equal(formatLanguageName('ja'), 'Japonais');
+
+  const cachePath = path.resolve(process.cwd(), 'public/tmdb-cache.json');
+  const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  const decoded = decodeCacheJson(raw);
+  assert.ok(decoded, 'public/tmdb-cache.json should decode cleanly');
+
+  const stats = computeCatalogStats(works, decoded.tmdb);
+  assert.ok(stats.enrichedCount >= 1700, 'Expected >= 1700 matched works in complete JSON');
+  assert.ok(stats.totalCountries >= 100, 'Expected > 100 represented countries');
+
+  // Collections in FR should have French genre labels and every collection's filter must match its count
+  const frCollections = buildCuratedCollections(works, decoded.tmdb, 'fr-FR');
+  const genreCols = frCollections.filter((c) => c.category === 'genre');
+  assert.equal(genreCols.length, 8);
+  assert.ok(genreCols.some((c) => c.title === 'Drame'), 'French genre collection Drame expected');
+  for (const col of frCollections) {
+    const applied = filterAndSortWorks(
+      works,
+      {...DEFAULT_FILTER_STATE, ...col.applyFilter},
+      decoded.tmdb,
+      new Set(),
+      'fr-FR',
+    );
+    assert.equal(
+      applied.length,
+      col.workCount,
+      `Collection "${col.title}" count (${col.workCount}) must match applied filter count (${applied.length})`,
+    );
+  }
+
+  // Switching FR -> EN remaps genre filter and preserves exact results
+  const remappedEn = remapGenresForLanguage(['Drame'], decoded.tmdb, 'en-US');
+  assert.deepEqual(remappedEn, ['Drama']);
+  const dramaFrCount = filterAndSortWorks(
+    works,
+    {...DEFAULT_FILTER_STATE, genres: ['Drame']},
+    decoded.tmdb,
+    new Set(),
+    'fr-FR',
+  ).length;
+  const dramaEnCount = filterAndSortWorks(
+    works,
+    {...DEFAULT_FILTER_STATE, genres: remappedEn},
+    decoded.tmdb,
+    new Set(),
+    'en-US',
+  ).length;
+  assert.equal(dramaFrCount, dramaEnCount);
+
+  // Searching by readable country or language name works
+  const ussrFilms = filterAndSortWorks(
+    works,
+    {...DEFAULT_FILTER_STATE, query: 'URSS'},
+    decoded.tmdb,
+    new Set(),
+    'fr-FR',
+  );
+  assert.ok(ussrFilms.length > 0, 'Searching "URSS" should match Soviet films');
+
+  const cantoneseFilms = filterAndSortWorks(
+    works,
+    {...DEFAULT_FILTER_STATE, query: 'Cantonais'},
+    decoded.tmdb,
+    new Set(),
+    'fr-FR',
+  );
+  assert.ok(cantoneseFilms.length > 0, 'Searching "Cantonais" should match Cantonese films');
+
+  const facets = computeFacets(works, decoded.tmdb, 'fr-FR');
+  assert.ok(facets.countries.length >= 100);
+  assert.ok(facets.languages.length >= 70);
+});

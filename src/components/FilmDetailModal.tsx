@@ -32,7 +32,12 @@ import {
   getDisplayOverview,
   getDisplayTitle,
 } from '../utils/filterEngine';
-import {formatRating, formatSizeGb} from '../utils/format';
+import {
+  formatCountryName,
+  formatLanguageName,
+  formatRating,
+  formatSizeGb,
+} from '../utils/format';
 import {FilmPoster} from './FilmPoster';
 
 interface FilmDetailModalProps {
@@ -67,10 +72,11 @@ export function FilmDetailModal({
   const [selectedReleaseIdx, setSelectedReleaseIdx] = useState(0);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Archive.org live inspection state
+  // Archive.org live file listing state
   const [inspection, setInspection] = useState<ArchiveOrgInspection | null>(null);
-  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectLoading, setInspectLoading] = useState(true);
   const [inspectError, setInspectError] = useState<string | null>(null);
+  const [showAllOtherFiles, setShowAllOtherFiles] = useState(false);
 
   // Manual TMDB rematch state
   const [showRematch, setShowRematch] = useState(false);
@@ -114,24 +120,48 @@ export function FilmDetailModal({
     setRematchCandidates([]);
   }, [work.id, work.title]);
 
-  // Auto-load Archive.org cached inspection if available when release changes
+  // Automatically load Archive.org files as soon as the film modal opens or edition changes
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
+
     setInspection(null);
     setInspectError(null);
+    setShowAllOtherFiles(false);
+    setInspectLoading(true);
 
-    loadArchiveInspection(release.archiveId).then((cached) => {
-      if (active && cached) {
-        setInspection(cached);
+    (async () => {
+      try {
+        const cached = await loadArchiveInspection(release.archiveId);
+        if (!active) return;
+        if (cached) {
+          setInspection(cached);
+          setInspectLoading(false);
+          return;
+        }
+        const live = await inspectArchiveOrgItem(release.archiveId, controller.signal);
+        if (!active) return;
+        setInspection(live);
+        setInspectLoading(false);
+        void saveArchiveInspection(live);
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        setInspectError(
+          err instanceof Error
+            ? `Impossible de récupérer la liste des fichiers sur Archive.org (${err.message}). Vous pouvez ouvrir directement la page d’archive.`
+            : 'Impossible de récupérer les fichiers Archive.org.',
+        );
+        setInspectLoading(false);
       }
-    });
+    })();
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [release.archiveId]);
 
-  const handleInspectArchive = async () => {
+  const handleRefreshArchive = async () => {
     setInspectLoading(true);
     setInspectError(null);
     try {
@@ -275,13 +305,15 @@ export function FilmDetailModal({
                 {tmdb && !tmdb.notFound && tmdb.originCountries.length > 0 && (
                   <>
                     <span aria-hidden="true" className="text-[#6E6B64]">·</span>
-                    <span>{tmdb.originCountries.join(', ')}</span>
+                    <span>
+                      {tmdb.originCountries.map((c) => formatCountryName(c)).join(', ')}
+                    </span>
                   </>
                 )}
                 {tmdb && !tmdb.notFound && tmdb.originalLanguage && (
                   <>
                     <span aria-hidden="true" className="text-[#6E6B64]">·</span>
-                    <span className="uppercase">VO {tmdb.originalLanguage}</span>
+                    <span>VO {formatLanguageName(tmdb.originalLanguage)}</span>
                   </>
                 )}
                 {tmdb && !tmdb.notFound && tmdb.voteAverage && (
@@ -362,26 +394,19 @@ export function FilmDetailModal({
                 </p>
               ) : (
                 <p className="mt-3 max-w-2xl text-xs leading-relaxed text-[#8A867E]">
-                  Métadonnées TMDB non encore chargées pour cette œuvre.{' '}
-                  {apiKey ? (
-                    <button
-                      type="button"
-                      onClick={handleAutoEnrich}
-                      disabled={enrichingNow}
-                      className="font-medium text-[#D4A359] underline underline-offset-4 hover:text-[#E2B671]"
-                    >
-                      {enrichingNow
-                        ? 'Recherche sur TMDB…'
-                        : 'Récupérer la fiche TMDB maintenant'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      className="font-medium text-[#D4A359] underline underline-offset-4 hover:text-[#E2B671]"
-                    >
-                      Configurer une clé TMDB ou importer tmdb-cache.json
-                    </button>
+                  Aucun synopsis disponible pour cette œuvre.
+                  {apiKey && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={handleAutoEnrich}
+                        disabled={enrichingNow}
+                        className="font-medium text-[#D4A359] underline underline-offset-4 hover:text-[#E2B671]"
+                      >
+                        {enrichingNow ? 'Recherche sur TMDB…' : 'Compléter via TMDB'}
+                      </button>
+                    </>
                   )}
                 </p>
               )}
@@ -557,9 +582,6 @@ export function FilmDetailModal({
                   ? `Éditions archivées (${work.versionCount} versions disponibles)`
                   : 'Spécifications du fichier archivé'}
               </h3>
-              <span className="font-mono text-xs text-[#8A867E] tabular-nums">
-                Ligne CSV #{release.rowIndex}
-              </span>
             </div>
 
             {/* Interactive Edition Tabs when multiple versions exist */}
@@ -604,7 +626,7 @@ export function FilmDetailModal({
             {/* Archival Accession Definition List (dl) */}
             <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-4 border-t border-white/[0.06] pt-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
-                <dt className="text-[11px] text-[#8A867E]">Nom exact dans le CSV</dt>
+                <dt className="text-[11px] text-[#8A867E]">Nom du fichier d&apos;archive</dt>
                 <dd className="mt-1 break-words font-mono text-xs text-[#F3EFE6]">
                   {release.rawName}
                 </dd>
@@ -618,7 +640,7 @@ export function FilmDetailModal({
                 </dd>
               </div>
               <div>
-                <dt className="text-[11px] text-[#8A867E]">Taille totale (CSV)</dt>
+                <dt className="text-[11px] text-[#8A867E]">Taille de l&apos;archive</dt>
                 <dd className="mt-1 font-mono text-xs text-[#F3EFE6] tabular-nums">
                   {formatSizeGb(release.sizeGb, 2)}
                 </dd>
@@ -670,7 +692,7 @@ export function FilmDetailModal({
             </dl>
           </section>
 
-          {/* 2. Live Archive.org Metadata Inspector */}
+          {/* 2. Automatic Archive.org File Listing */}
           <section
             aria-labelledby="section-archive-inspector"
             className="rounded-md border border-white/[0.08] bg-[#141416] p-5"
@@ -681,41 +703,44 @@ export function FilmDetailModal({
                   id="section-archive-inspector"
                   className="font-serif text-xl font-medium text-[#F3EFE6]"
                 >
-                  Inspecteur des fichiers Archive.org (API publique gratuite)
+                  Fichiers disponibles sur Archive.org
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8A867E]">
-                  Liste les fichiers vidéo (MKV, MP4) et sous-titres (SRT, ASS) exacts à
-                  télécharger directement depuis l&apos;archive.
+                  Téléchargement direct des pistes vidéo (MKV, MP4) et sous-titres (SRT, ASS)
+                  hébergés sur l&apos;archive.
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={handleInspectArchive}
-                disabled={inspectLoading}
-                className="inline-flex items-center gap-2 rounded-md border border-[#D4A359]/60 bg-[#D4A359]/10 px-3.5 py-2 text-xs font-medium text-[#D4A359] transition-colors hover:bg-[#D4A359] hover:text-[#0B0B0C] disabled:opacity-60 whitespace-nowrap"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${inspectLoading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {inspectLoading
-                    ? 'Inspection en cours…'
-                    : inspection
-                      ? 'Actualiser l’inventaire'
-                      : 'Inspecter les fichiers réels'}
-                </span>
-              </button>
+              {!inspectLoading && (
+                <button
+                  type="button"
+                  onClick={handleRefreshArchive}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#17171A] px-3 py-1.5 text-xs font-medium text-[#A39F97] transition-colors hover:border-[#D4A359] hover:text-[#D4A359] whitespace-nowrap"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Actualiser</span>
+                </button>
+              )}
             </div>
 
-            {inspectError && (
-              <p className="mt-3 text-xs text-[#E5989B]" role="alert">
+            {inspectLoading && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-4 flex items-center gap-2.5 border-t border-white/[0.07] pt-4 text-xs text-[#A39F97]"
+              >
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#D4A359]" aria-hidden="true" />
+                <span>Récupération des fichiers depuis Archive.org…</span>
+              </div>
+            )}
+
+            {!inspectLoading && inspectError && (
+              <p className="mt-4 border-t border-white/[0.07] pt-3 text-xs text-[#E5989B]" role="alert">
                 {inspectError}
               </p>
             )}
 
-            {inspection && (
+            {!inspectLoading && inspection && (
               <div className="mt-4 space-y-4 border-t border-white/[0.07] pt-4">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-[#A39F97] tabular-nums">
                   <span>{videoFiles.length} fichier(s) vidéo</span>
@@ -737,62 +762,75 @@ export function FilmDetailModal({
 
                 {inspection.files.length === 0 ? (
                   <p className="text-xs text-[#8A867E]">
-                    Aucun fichier média public retourné par l&apos;API Archive.org pour cet
-                    identifiant. Consultez la page Archive.org directement.
+                    Aucun fichier média public retourné par Archive.org pour cet identifiant.
+                    Consultez la page Archive.org directement.
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {[...videoFiles, ...subtitleFiles, ...otherFiles.slice(0, 5)].map(
-                      (file) => (
-                        <div
-                          key={file.name}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded border border-white/[0.06] bg-[#0F0F11] px-3 py-2.5"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                            {file.category === 'video' ? (
-                              <FileVideo
-                                className="h-4 w-4 shrink-0 text-[#D4A359]"
-                                aria-hidden="true"
-                              />
-                            ) : file.category === 'subtitle' ? (
-                              <Subtitles
-                                className="h-4 w-4 shrink-0 text-[#A8B8CE]"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <HardDrive
-                                className="h-4 w-4 shrink-0 text-[#6E6B64]"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-mono text-xs text-[#F3EFE6]">
-                                {file.name}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-[#8A867E] tabular-nums">
-                                <span>{file.format}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{formatBytes(file.sizeBytes)}</span>
-                                {file.length && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{file.length}</span>
-                                  </>
-                                )}
-                              </div>
+                    {[
+                      ...videoFiles,
+                      ...subtitleFiles,
+                      ...(showAllOtherFiles ? otherFiles : otherFiles.slice(0, 5)),
+                    ].map((file) => (
+                      <div
+                        key={file.name}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded border border-white/[0.06] bg-[#0F0F11] px-3 py-2.5"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          {file.category === 'video' ? (
+                            <FileVideo
+                              className="h-4 w-4 shrink-0 text-[#D4A359]"
+                              aria-hidden="true"
+                            />
+                          ) : file.category === 'subtitle' ? (
+                            <Subtitles
+                              className="h-4 w-4 shrink-0 text-[#A8B8CE]"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <HardDrive
+                              className="h-4 w-4 shrink-0 text-[#6E6B64]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-mono text-xs text-[#F3EFE6]">
+                              {file.name}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-[#8A867E] tabular-nums">
+                              <span>{file.format}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatBytes(file.sizeBytes)}</span>
+                              {file.length && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{file.length}</span>
+                                </>
+                              )}
                             </div>
                           </div>
-                          <a
-                            href={file.downloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded border border-white/15 px-3 py-1.5 text-xs font-medium text-[#F3EFE6] transition-colors hover:border-[#D4A359] hover:text-[#D4A359] whitespace-nowrap"
-                          >
-                            <Download className="h-3 w-3" aria-hidden="true" />
-                            <span>Télécharger</span>
-                          </a>
                         </div>
-                      ),
+                        <a
+                          href={file.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded border border-white/15 px-3 py-1.5 text-xs font-medium text-[#F3EFE6] transition-colors hover:border-[#D4A359] hover:text-[#D4A359] whitespace-nowrap"
+                        >
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                          <span>Télécharger</span>
+                        </a>
+                      </div>
+                    ))}
+                    {otherFiles.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllOtherFiles((v) => !v)}
+                        className="pt-1 text-xs font-medium text-[#D4A359] hover:text-[#E2B671]"
+                      >
+                        {showAllOtherFiles
+                          ? 'Masquer les fichiers annexes'
+                          : `Afficher les ${otherFiles.length - 5} autres fichiers annexes`}
+                      </button>
                     )}
                   </div>
                 )}

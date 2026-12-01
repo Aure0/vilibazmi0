@@ -9,9 +9,7 @@ interface EditorialHeroProps {
   stats: CatalogStats;
   lang: TmdbLanguage;
   notice: string | null;
-  hasTmdbKey: boolean;
   onInspectSpotlight: (work: FilmWork) => void;
-  onOpenSettings: () => void;
   onQuickFilter4K: () => void;
 }
 
@@ -21,9 +19,7 @@ export function EditorialHero({
   stats,
   lang,
   notice,
-  hasTmdbKey,
   onInspectSpotlight,
-  onOpenSettings,
   onQuickFilter4K,
 }: EditorialHeroProps) {
   const backdropUrl =
@@ -103,7 +99,7 @@ export function EditorialHero({
               <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#A39F97]">
                 {spotlightOverview
                   ? spotlightOverview
-                  : `Explorez l’intégralité des ${stats.totalFiles.toLocaleString('fr-FR')} fichiers du catalogue regroupés en ${stats.totalWorks.toLocaleString('fr-FR')} œuvres uniques : filtrage technique poussé (4K UHD, BluRay REMUX, codecs audio/vidéo, poids en Go), inspection directe des fichiers Archive.org et enrichissement TMDB en français ou anglais.`}
+                  : `Explorez l’intégralité des ${stats.totalFiles.toLocaleString('fr-FR')} fichiers du catalogue regroupés en ${stats.totalWorks.toLocaleString('fr-FR')} œuvres uniques : filtrage technique poussé (4K UHD, BluRay REMUX, codecs audio/vidéo, poids en Go) et accès direct aux fichiers Archive.org.`}
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -125,15 +121,6 @@ export function EditorialHero({
                   <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Explorer les masters 4K ({stats.uhd4kCount})</span>
                 </button>
-                {!hasTmdbKey && stats.enrichedCount === 0 && (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-medium text-[#D4A359] underline-offset-4 hover:underline whitespace-nowrap shrink-0"
-                  >
-                    Connecter une clé TMDB ou charger un cache JSON
-                  </button>
-                )}
               </div>
             </div>
 
@@ -172,7 +159,7 @@ export function EditorialHero({
             <div className="font-mono text-lg font-medium text-[#F3EFE6] tabular-nums">
               {stats.totalFiles.toLocaleString('fr-FR')}
             </div>
-            <div className="text-xs text-[#8A867E]">Fichiers CSV référencés</div>
+            <div className="text-xs text-[#8A867E]">Fichiers d&apos;archives</div>
           </div>
           <div className="px-4 py-3.5">
             <div className="font-mono text-lg font-medium text-[#F3EFE6] tabular-nums">
@@ -194,9 +181,13 @@ export function EditorialHero({
           </div>
           <div className="py-3.5 pl-4">
             <div className="font-mono text-lg font-medium text-[#D4A359] tabular-nums">
-              {stats.enrichedCount.toLocaleString('fr-FR')} / {stats.totalWorks.toLocaleString('fr-FR')}
+              {(stats.totalCountries > 0 ? stats.totalCountries : stats.uhd4kCount).toLocaleString(
+                'fr-FR',
+              )}
             </div>
-            <div className="text-xs text-[#8A867E]">Fiches enrichies TMDB</div>
+            <div className="text-xs text-[#8A867E]">
+              {stats.totalCountries > 0 ? 'Pays représentés' : 'Masters 4K UHD'}
+            </div>
           </div>
         </div>
       </div>

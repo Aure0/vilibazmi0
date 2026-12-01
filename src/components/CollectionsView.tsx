@@ -96,7 +96,7 @@ export function CollectionsView({
     <div className="space-y-12">
       {renderSection(
         'Masters & Formats d’Archive',
-        'Sélections classées selon la fidélité numérique, la résolution et les éditions disponibles dans le CSV.',
+        'Sélections classées selon la fidélité numérique, la résolution et les éditions disponibles.',
         technicalCols,
       )}
       {renderSection(
@@ -104,25 +104,12 @@ export function CollectionsView({
         'Parcours chronologiques et thématiques couvrant plus d’un siècle de cinéma mondial.',
         editorialCols,
       )}
-      {genreCols.length > 0 ? (
+      {genreCols.length > 0 &&
         renderSection(
-          'Rayons par Genre TMDB',
-          'Catégories générées dynamiquement à partir des métadonnées TMDB en cache.',
+          'Rayons par Genre',
+          'Grandes catégories cinématographiques regroupant les œuvres du catalogue.',
           genreCols,
-        )
-      ) : (
-        <section className="rounded-md border border-white/[0.08] bg-[#111113] p-6">
-          <h2 className="font-serif text-2xl font-medium text-[#F3EFE6]">
-            Rayons par Genre TMDB
-          </h2>
-          <p className="mt-1.5 text-sm text-[#A39F97]">
-            Dès que des films seront enrichis via votre clé TMDB (ou un fichier{' '}
-            <span className="font-mono text-[#F3EFE6]">tmdb-cache.json</span>), les rayons
-            par genres (Drame, Documentaire, Crime, Science-Fiction, Animation, etc.)
-            apparaîtront automatiquement ici.
-          </p>
-        </section>
-      )}
+        )}
     </div>
   );
 }

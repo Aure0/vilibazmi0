@@ -1,30 +1,18 @@
 # Cinémathèque Vilibazmio
 
-Catalogue cinéphile éditorial 100 % statique des archives Archive.org, enrichi par TMDB (FR/EN) avec recherche multicritères et inspection technique complète des fichiers.
+Catalogue éditorial d’archives cinématographiques regroupant plus de 1 700 œuvres issues d’Archive.org, avec leurs fiches cinéma complètes (TMDB en français ou en anglais), leurs spécifications techniques détaillées et l’accès direct aux fichiers à télécharger.
 
-## Déploiement sur GitHub Pages (sans erreur)
+## Fonctionnalités
 
-Le site est compilé automatiquement par le workflow `.github/workflows/deploy-pages.yml`.
+- **Catalogue complet & regroupement par œuvre** : vue grille d’affiches ou vue index détaillée, avec gestion des éditions multiples (ex. 4K UHD et BluRay REMUX regroupés sur une même fiche).
+- **Recherche & filtres multicritères** :
+  - **Cinéma** : titre (FR, EN, original), réalisateur, acteur, synopsis, mots-clés, genres, pays d’origine, langue originale, décennies, plage d’années, durée et note TMDB.
+  - **Technique** : résolution (4K, 1080p, 720p, SD), HDR / Dolby Vision, source (UHD REMUX, BluRay REMUX, WEB-DL, DVD, VHS…), codecs vidéo, formats audio, mentions d’édition, sous-titres anglais et taille en Go.
+- **Collections & Index des réalisateurs** : sélections thématiques par format, période historique et genre, ainsi qu’un index complet des cinéastes permettant d’ouvrir leur rétrospective en un clic.
+- **Fiches détaillées & fichiers Archive.org** : affichage automatique des fichiers vidéo (MKV, MP4) et sous-titres (SRT, ASS) hébergés sur Archive.org dès l’ouverture d’une fiche, avec liens de téléchargement direct.
+- **Ma liste & préférences locales** : liste de visionnage personnelle, bascule rapide Français / Anglais et possibilité optionnelle d’ajouter une clé API TMDB personnelle (stockée uniquement dans votre navigateur) pour compléter ou corriger une fiche.
 
-1. Ouvrez **Settings → Pages** dans votre dépôt GitHub.
-2. Sous **Build and deployment → Source**, sélectionnez **GitHub Actions** (et **non** *Deploy from a branch*, sinon GitHub publie les fichiers sources non compilés et affiche une page blanche).
-3. Poussez sur la branche `main` ou relancez manuellement le workflow **Deploy Cinémathèque Vilibazmio to GitHub Pages** depuis l’onglet **Actions**.
+## Crédits
 
-## Cache TMDB 100 % autonome (auto-hébergé)
-
-Pour que tous les visiteurs profitent des affiches, synopsis, notes et distributions sans saisir de clé API :
-
-- **Option 1 (depuis le navigateur)** : ouvrez **TMDB & Données**, saisissez votre clé TMDB, lancez l’enrichissement puis cliquez sur **Exporter tmdb-cache.json** et remplacez `public/tmdb-cache.json` dans le dépôt.
-- **Option 2 (en ligne de commande)** :
-  ```bash
-  TMDB_API_KEY="votre_cle_tmdb" npm run sync-tmdb
-  ```
-- Poussez `public/tmdb-cache.json` sur GitHub : GitHub Actions reconstruira et publiera automatiquement le catalogue enrichi.
-
-## Développement local
-
-```bash
-npm install
-npm run dev
-npm run build
-```
+- Métadonnées et affiches cinématographiques : [TMDB](https://www.themoviedb.org/)
+- Fichiers d’archives vidéo et sous-titres : [Internet Archive](https://archive.org/)

@@ -19,16 +19,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     console.error('Cinémathèque Vilibazmio runtime error:', error, info.componentStack);
   }
 
-  private handleResetAndReload = (): void => {
-    try {
-      localStorage.removeItem('vilibazmio_custom_csv');
-      localStorage.removeItem('vilibazmio_custom_csv_label');
-    } catch {
-      // Ignore storage access failures in private browsing
-    }
-    window.location.reload();
-  };
-
   render(): ReactNode {
     if (!this.state.error) {
       return this.props.children;
@@ -44,12 +34,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Une erreur inattendue est survenue
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#A39F97]">
-            L’application n’a pas pu s’afficher correctement. Vous pouvez recharger la page ou
-            réinitialiser les données locales personnalisées.
+            L’application n’a pas pu s’afficher correctement. Veuillez recharger la page.
           </p>
-          <pre className="mt-4 max-h-32 overflow-auto rounded border border-white/10 bg-[#0B0B0C] p-3 font-mono text-xs text-[#E5989B]">
-            {this.state.error.message || 'Erreur inconnue'}
-          </pre>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
@@ -57,13 +43,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               className="rounded-md bg-[#F3EFE6] px-4 py-2 text-xs font-semibold text-[#0B0B0C] transition-colors hover:bg-[#D4A359]"
             >
               Recharger la page
-            </button>
-            <button
-              type="button"
-              onClick={this.handleResetAndReload}
-              className="rounded-md border border-white/15 bg-[#17171A] px-4 py-2 text-xs font-medium text-[#F3EFE6] transition-colors hover:border-[#D4A359]"
-            >
-              Réinitialiser le CSV local et recharger
             </button>
           </div>
         </div>

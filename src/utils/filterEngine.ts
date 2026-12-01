@@ -15,6 +15,7 @@ import type {
   VideoCodec,
 } from '../types/film';
 import {normalizeForKey} from './csvParser';
+import {formatCountryName, formatLanguageName} from './format';
 
 export const DEFAULT_FILTER_STATE: FilterState = {
   query: '',
@@ -27,7 +28,6 @@ export const DEFAULT_FILTER_STATE: FilterState = {
   languages: [],
   minRating: null,
   runtimeBucket: 'all',
-  tmdbStatus: 'all',
   resolutions: [],
   sources: [],
   videoCodecs: [],
@@ -77,6 +77,34 @@ export function getDisplayOverview(
   return tmdb.overviewEn || tmdb.overviewFr || null;
 }
 
+export function remapGenresForLanguage(
+  activeGenres: string[],
+  tmdbMap: Record<string, TmdbMetadata>,
+  targetLang: TmdbLanguage,
+): string[] {
+  if (activeGenres.length === 0) return activeGenres;
+
+  const frToEn = new Map<string, string>();
+  const enToFr = new Map<string, string>();
+
+  for (const entry of Object.values(tmdbMap)) {
+    if (!entry || entry.notFound) continue;
+    const len = Math.min(entry.genresFr.length, entry.genresEn.length);
+    for (let i = 0; i < len; i++) {
+      const fr = entry.genresFr[i];
+      const en = entry.genresEn[i];
+      if (fr && en) {
+        if (!frToEn.has(fr)) frToEn.set(fr, en);
+        if (!enToFr.has(en)) enToFr.set(en, fr);
+      }
+    }
+  }
+
+  const map = targetLang === 'fr-FR' ? enToFr : frToEn;
+  const remapped = activeGenres.map((g) => map.get(g) || g);
+  return Array.from(new Set(remapped));
+}
+
 export function countActiveFilters(filter: FilterState): number {
   let count = 0;
   if (filter.query.trim()) count++;
@@ -88,7 +116,6 @@ export function countActiveFilters(filter: FilterState): number {
   if (filter.languages.length > 0) count += filter.languages.length;
   if (filter.minRating !== null) count++;
   if (filter.runtimeBucket !== 'all') count++;
-  if (filter.tmdbStatus !== 'all') count++;
   if (filter.resolutions.length > 0) count += filter.resolutions.length;
   if (filter.sources.length > 0) count += filter.sources.length;
   if (filter.videoCodecs.length > 0) count += filter.videoCodecs.length;
@@ -121,9 +148,6 @@ export function filterAndSortWorks(
     if (filter.watchlistOnly && !watchlist.has(work.id)) {
       return false;
     }
-
-    if (filter.tmdbStatus === 'enriched' && !hasValidTmdb) return false;
-    if (filter.tmdbStatus === 'unenriched' && hasValidTmdb) return false;
 
     if (filter.multiVersionOnly && work.versionCount < 2) return false;
 
@@ -184,10 +208,11 @@ export function filterAndSortWorks(
     }
 
     if (filter.genres.length > 0) {
-      const workGenres = getDisplayGenres(tmdb, lang);
-      if (workGenres.length === 0) return false;
-      const matchesAllOrAny = filter.genres.some((g) => workGenres.includes(g));
-      if (!matchesAllOrAny) return false;
+      if (!hasValidTmdb || !tmdb) return false;
+      const allWorkGenres = new Set([...tmdb.genresFr, ...tmdb.genresEn]);
+      if (allWorkGenres.size === 0) return false;
+      const matchesAny = filter.genres.some((g) => allWorkGenres.has(g));
+      if (!matchesAny) return false;
     }
 
     if (filter.countries.length > 0) {
@@ -197,7 +222,11 @@ export function filterAndSortWorks(
     }
 
     if (filter.languages.length > 0) {
-      if (!hasValidTmdb || !tmdb.originalLanguage || !filter.languages.includes(tmdb.originalLanguage)) {
+      if (
+        !hasValidTmdb ||
+        !tmdb.originalLanguage ||
+        !filter.languages.includes(tmdb.originalLanguage)
+      ) {
         return false;
       }
     }
@@ -220,16 +249,26 @@ export function filterAndSortWorks(
     if (queryTokens.length > 0) {
       let haystack = work.searchIndex;
       if (hasValidTmdb && tmdb) {
+        const countryNames = tmdb.originCountries.map((c) => formatCountryName(c));
+        const languageName = tmdb.originalLanguage
+          ? formatLanguageName(tmdb.originalLanguage)
+          : '';
         const tmdbText = normalizeForKey(
           [
             tmdb.titleFr || '',
             tmdb.titleEn || '',
             tmdb.originalTitle || '',
+            tmdb.taglineFr || '',
+            tmdb.taglineEn || '',
             tmdb.overviewFr || '',
             tmdb.overviewEn || '',
+            tmdb.imdbId || '',
             ...tmdb.genresFr,
             ...tmdb.genresEn,
             ...tmdb.originCountries,
+            ...countryNames,
+            tmdb.originalLanguage || '',
+            languageName,
             ...tmdb.cast.map((c) => c.name),
             ...tmdb.keywords,
           ].join(' '),
@@ -309,6 +348,7 @@ export function computeCatalogStats(
   let minYear = Infinity;
   let maxYear = 0;
   const directors = new Set<string>();
+  const countries = new Set<string>();
 
   for (const w of works) {
     totalFiles += w.versionCount;
@@ -319,7 +359,10 @@ export function computeCatalogStats(
     }
     if (w.versionCount > 1) multiVersionWorks++;
     const tmdb = tmdbMap[w.id];
-    if (tmdb && !tmdb.notFound) enrichedCount++;
+    if (tmdb && !tmdb.notFound) {
+      enrichedCount++;
+      for (const c of tmdb.originCountries) countries.add(c);
+    }
     if (w.year > 0 && w.year < minYear) minYear = w.year;
     if (w.year > maxYear) maxYear = w.year;
     for (const d of w.directors) directors.add(d);
@@ -330,6 +373,7 @@ export function computeCatalogStats(
     totalFiles,
     totalSizeTb: Math.round((totalSizeGb / 1024) * 100) / 100,
     totalDirectors: directors.size,
+    totalCountries: countries.size,
     uhd4kCount,
     remuxCount,
     multiVersionWorks,
@@ -484,11 +528,22 @@ function summarizeGroup(
   category: 'technical' | 'editorial' | 'genre',
   list: FilmWork[],
   applyFilter: Partial<FilterState>,
+  tmdbMap: Record<string, TmdbMetadata>,
 ): CuratedCollection {
   const totalSizeGb = Math.round(list.reduce((acc, w) => acc + w.totalSizeGb, 0) * 10) / 10;
   const fileCount = list.reduce((acc, w) => acc + w.versionCount, 0);
   const previewWorks = [...list]
-    .sort((a, b) => b.bestQualityScore - a.bestQualityScore)
+    .sort((a, b) => {
+      const hasPosterA = tmdbMap[a.id]?.posterPath ? 1 : 0;
+      const hasPosterB = tmdbMap[b.id]?.posterPath ? 1 : 0;
+      if (hasPosterB !== hasPosterA) return hasPosterB - hasPosterA;
+      const ratingA = tmdbMap[a.id]?.voteAverage ?? 0;
+      const ratingB = tmdbMap[b.id]?.voteAverage ?? 0;
+      if (b.bestQualityScore !== a.bestQualityScore) {
+        return b.bestQualityScore - a.bestQualityScore;
+      }
+      return ratingB - ratingA;
+    })
     .slice(0, 6);
 
   return {
@@ -521,6 +576,7 @@ export function buildCuratedCollections(
         'technical',
         uhd4k,
         {resolutions: ['4K'], sortBy: 'size', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }
@@ -537,6 +593,7 @@ export function buildCuratedCollections(
         'technical',
         remux,
         {sources: ['UHD BluRay REMUX', 'BluRay REMUX'], sortBy: 'quality', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }
@@ -551,6 +608,7 @@ export function buildCuratedCollections(
         'technical',
         multi,
         {multiVersionOnly: true, sortBy: 'versions', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }
@@ -565,6 +623,7 @@ export function buildCuratedCollections(
         'technical',
         heavy,
         {sizeMinGb: 40, sortBy: 'size', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }
@@ -579,6 +638,7 @@ export function buildCuratedCollections(
         'editorial',
         silentAndEarly,
         {yearMin: 1917, yearMax: 1949, sortBy: 'year', sortOrder: 'asc'},
+        tmdbMap,
       ),
     );
   }
@@ -593,6 +653,7 @@ export function buildCuratedCollections(
         'editorial',
         modernClassics,
         {yearMin: 1950, yearMax: 1979, sortBy: 'year', sortOrder: 'asc'},
+        tmdbMap,
       ),
     );
   }
@@ -607,6 +668,7 @@ export function buildCuratedCollections(
         'editorial',
         contemporary,
         {yearMin: 2015, yearMax: 2026, sortBy: 'year', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }
@@ -621,11 +683,11 @@ export function buildCuratedCollections(
         'editorial',
         noSubsNeeded,
         {enSubs: 'not_needed', sortBy: 'year', sortOrder: 'asc'},
+        tmdbMap,
       ),
     );
   }
 
-  // Dynamic TMDB genre collections once films are enriched
   const genreBuckets = new Map<string, FilmWork[]>();
   for (const w of works) {
     const genres = getDisplayGenres(tmdbMap[w.id], lang);
@@ -645,10 +707,11 @@ export function buildCuratedCollections(
       summarizeGroup(
         `col-genre-${normalizeForKey(genreName)}`,
         genreName,
-        `Sélection classée par genre TMDB (${list.length} œuvre${list.length > 1 ? 's' : ''}).`,
+        `Sélection thématique du catalogue (${list.length} œuvre${list.length > 1 ? 's' : ''}).`,
         'genre',
         list,
         {genres: [genreName], sortBy: 'rating', sortOrder: 'desc'},
+        tmdbMap,
       ),
     );
   }

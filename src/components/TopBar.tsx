@@ -1,3 +1,4 @@
+import {Settings} from 'lucide-react';
 import type {NavTab} from '../types/film';
 
 interface TopBarProps {
@@ -67,16 +68,16 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Single primary action button */}
+        {/* Zone 3: Discreet end-user settings trigger */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
             onClick={onOpenSettings}
-            aria-label="TMDB et Données"
-            className="rounded-md bg-[#D4A359] px-3 py-1.5 text-xs font-semibold tracking-wide text-[#0B0B0C] transition-colors hover:bg-[#E2B671] whitespace-nowrap shrink-0 sm:px-4 sm:py-2"
+            aria-label="Paramètres"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#141416] px-3 py-1.5 text-xs font-medium text-[#F3EFE6] transition-colors hover:border-[#D4A359]/70 hover:text-[#D4A359] whitespace-nowrap shrink-0 sm:px-3.5 sm:py-2"
           >
-            <span className="sm:hidden">TMDB</span>
-            <span className="hidden sm:inline">TMDB &amp; Données</span>
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Paramètres</span>
           </button>
         </div>
       </div>

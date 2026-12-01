@@ -28,17 +28,12 @@ import {
   countActiveFilters,
   DEFAULT_FILTER_STATE,
   filterAndSortWorks,
+  remapGenresForLanguage,
 } from './utils/filterEngine';
-import {decodeCacheJson, estimateCompactCacheBytes} from './utils/cacheCodec';
 import {formatSizeAuto} from './utils/format';
 import {resolveAssetUrl} from './utils/assetUrl';
 import {
-  clearTmdbCacheStore,
-  deleteTmdbEntries,
-  exportTmdbCacheToFile,
   getSavedApiKey,
-  getSavedAutoEnrich,
-  getSavedCustomCsv,
   getSavedTmdbLanguage,
   getSavedWatchlist,
   loadAllTmdbCache,
@@ -47,8 +42,6 @@ import {
   saveTmdbBulk,
   saveTmdbEntry,
   setSavedApiKey,
-  setSavedAutoEnrich,
-  setSavedCustomCsv,
   setSavedTmdbLanguage,
   setSavedWatchlist,
 } from './services/storage';
@@ -61,10 +54,7 @@ import {FilmTable} from './components/FilmTable';
 import {FilmDetailModal} from './components/FilmDetailModal';
 import {CollectionsView} from './components/CollectionsView';
 import {DirectorsView} from './components/DirectorsView';
-import {
-  type BatchSyncProgress,
-  DataSettingsModal,
-} from './components/DataSettingsModal';
+import {DataSettingsModal} from './components/DataSettingsModal';
 
 const DEFAULT_CSV_URL = resolveAssetUrl(
   'assets/aistudio/vilibazmio_archive.xlsx_-_Films_ef59c7e6.csv',
@@ -86,21 +76,16 @@ export default function App() {
   // Catalog data state
   const [works, setWorks] = useState<FilmWork[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [csvSourceLabel, setCsvSourceLabel] = useState('vilibazmio_archive.csv (embarqué)');
-  const [isCustomCsv, setIsCustomCsv] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  // TMDB cache & settings
+  // TMDB metadata & user preferences
   const [tmdbMap, setTmdbMap] = useState<Record<string, TmdbMetadata>>({});
   const [cacheHydrated, setCacheHydrated] = useState(false);
   const tmdbMapRef = useRef<Record<string, TmdbMetadata>>({});
   tmdbMapRef.current = tmdbMap;
   const [apiKey, setApiKey] = useState<string>(() => getSavedApiKey());
   const [tmdbLang, setTmdbLang] = useState<TmdbLanguage>(() => getSavedTmdbLanguage());
-  const [autoEnrichVisible, setAutoEnrichVisible] = useState<boolean>(() =>
-    getSavedAutoEnrich(),
-  );
 
   // Navigation, filters & UI state
   const [activeTab, setActiveTab] = useState<NavTab>('catalogue');
@@ -130,19 +115,9 @@ export default function App() {
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
-  // Batch TMDB synchronization
-  const [syncProgress, setSyncProgress] = useState<BatchSyncProgress>({
-    running: false,
-    total: 0,
-    done: 0,
-    found: 0,
-    failed: 0,
-    currentTitle: '',
-  });
-  const batchAbortRef = useRef<AbortController | null>(null);
   const inflightIdsRef = useRef<Set<string>>(new Set());
 
-  const loadEmbeddedCsv = useCallback(async () => {
+  const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
@@ -150,37 +125,25 @@ export default function App() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       if (/^\s*<!doctype\s+html/i.test(text) || /^\s*<html/i.test(text)) {
-        throw new Error('Réponse HTML inattendue au lieu du fichier CSV');
+        throw new Error('Format de fichier inattendu');
       }
       const parsed = parseCsvToCatalog(text);
       setWorks(parsed.works);
       setNotice(parsed.notice);
-      setCsvSourceLabel('vilibazmio_archive.csv (embarqué)');
-      setIsCustomCsv(false);
     } catch (err) {
       setCatalogError(
         err instanceof Error
-          ? `Impossible de charger le CSV d'archive (${err.message}).`
-          : 'Impossible de charger le fichier CSV.',
+          ? `Impossible de charger le catalogue (${err.message}).`
+          : 'Impossible de charger le catalogue.',
       );
     } finally {
       setLoadingCatalog(false);
     }
   }, []);
 
-  // Initial load: CSV + static ./tmdb-cache.json + IndexedDB cache
+  // Initial load: catalog + preloaded metadata + local IndexedDB persistence
   useEffect(() => {
-    const custom = getSavedCustomCsv();
-    if (custom) {
-      const parsed = parseCsvToCatalog(custom.text);
-      setWorks(parsed.works);
-      setNotice(parsed.notice);
-      setCsvSourceLabel(custom.label);
-      setIsCustomCsv(true);
-      setLoadingCatalog(false);
-    } else {
-      loadEmbeddedCsv();
-    }
+    loadCatalog();
 
     let cancelled = false;
     Promise.all([loadStaticTmdbCacheJson(), loadAllTmdbCache()]).then(
@@ -193,7 +156,6 @@ export default function App() {
         }
         setCacheHydrated(true);
 
-        // Background-hydrate IndexedDB with any new entries from self-hosted ./tmdb-cache.json
         const missingInIdb = Object.values(staticTmdb).filter((e) => !idbCache[e.workId]);
         if (missingInIdb.length > 0) {
           void saveTmdbBulk(missingInIdb);
@@ -207,7 +169,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [loadEmbeddedCsv]);
+  }, [loadCatalog]);
 
   // Derived catalog data
   const stats = useMemo(() => computeCatalogStats(works, tmdbMap), [works, tmdbMap]);
@@ -257,15 +219,27 @@ export default function App() {
     setPage(1);
   }, [filter, activeTab]);
 
-  // Spotlight film for editorial hero (prefers an enriched film with backdrop, else Seven Samurai 4K)
+  // Spotlight film for editorial hero (prefers Seven Samurai 1954 or a 4K film with backdrop)
   const spotlightWork = useMemo(() => {
     if (works.length === 0) return null;
-    const enrichedWithBackdrop = works.find(
+    const sevenSamurai = works.find((w) => w.title === 'Seven Samurai' && w.year === 1954);
+    if (sevenSamurai && tmdbMap[sevenSamurai.id]?.backdropPath) {
+      return sevenSamurai;
+    }
+    const uhdWithBackdrop = works.find(
+      (w) =>
+        w.bestResolutionTier === '4K' &&
+        tmdbMap[w.id] &&
+        !tmdbMap[w.id].notFound &&
+        tmdbMap[w.id].backdropPath,
+    );
+    if (uhdWithBackdrop) return uhdWithBackdrop;
+    const anyWithBackdrop = works.find(
       (w) => tmdbMap[w.id] && !tmdbMap[w.id].notFound && tmdbMap[w.id].backdropPath,
     );
-    if (enrichedWithBackdrop) return enrichedWithBackdrop;
+    if (anyWithBackdrop) return anyWithBackdrop;
     return (
-      works.find((w) => w.title === 'Seven Samurai' && w.year === 1954) ||
+      sevenSamurai ||
       works.find((w) => w.bestResolutionTier === '4K' && w.versionCount > 1) ||
       works[0]
     );
@@ -310,14 +284,14 @@ export default function App() {
     [apiKey],
   );
 
-  // Auto-enrich visible page smoothly (uses tmdbMapRef so completed items never abort the loop)
+  // If user configured their own TMDB key, silently complete any uncached films on the visible page
   useEffect(() => {
-    if (!cacheHydrated || !apiKey.trim() || !autoEnrichVisible || syncProgress.running) return;
+    if (!cacheHydrated || !apiKey.trim()) return;
     if (activeTab !== 'catalogue' && activeTab !== 'maliste') return;
 
     const missing = pageWorks
       .filter((w) => !tmdbMapRef.current[w.id] && !inflightIdsRef.current.has(w.id))
-      .slice(0, 16);
+      .slice(0, 12);
     if (missing.length === 0) return;
 
     const controller = new AbortController();
@@ -342,14 +316,13 @@ export default function App() {
       }
     }
 
-    // 2 gentle concurrent workers for instant visible-page poster loading
     void Promise.all([worker(), worker()]);
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, [cacheHydrated, apiKey, autoEnrichVisible, pageWorks, activeTab, syncProgress.running]);
+  }, [cacheHydrated, apiKey, pageWorks, activeTab]);
 
   // Handlers
   const updateFilter = useCallback((patch: Partial<FilterState>) => {
@@ -380,185 +353,20 @@ export default function App() {
     setSavedApiKey(key);
   }, []);
 
-  const handleChangeTmdbLang = useCallback((lang: TmdbLanguage) => {
-    setTmdbLang(lang);
-    setSavedTmdbLanguage(lang);
-  }, []);
-
-  const handleChangeAutoEnrich = useCallback((enabled: boolean) => {
-    setAutoEnrichVisible(enabled);
-    setSavedAutoEnrich(enabled);
+  const handleChangeTmdbLang = useCallback((nextLang: TmdbLanguage) => {
+    setTmdbLang(nextLang);
+    setSavedTmdbLanguage(nextLang);
+    setFilter((prev) => {
+      if (prev.genres.length === 0) return prev;
+      const remapped = remapGenresForLanguage(prev.genres, tmdbMapRef.current, nextLang);
+      return {...prev, genres: remapped};
+    });
   }, []);
 
   const handleUpdateTmdbEntry = useCallback(async (entry: TmdbMetadata) => {
     await saveTmdbEntry(entry);
     setTmdbMap((prev) => ({...prev, [entry.workId]: entry}));
   }, []);
-
-  const runBatchOnTargets = useCallback(
-    async (targets: FilmWork[]) => {
-      if (!apiKey.trim() || syncProgress.running || targets.length === 0) return;
-
-      const controller = new AbortController();
-      batchAbortRef.current = controller;
-
-      setSyncProgress({
-        running: true,
-        total: targets.length,
-        done: 0,
-        found: 0,
-        failed: 0,
-        currentTitle: targets[0].title,
-      });
-
-      const CONCURRENCY = 4;
-      let cursor = 0;
-      let done = 0;
-      let found = 0;
-      let failed = 0;
-      let latestTitle = targets[0].title;
-      let pendingBatch: TmdbMetadata[] = [];
-
-      const flushPending = async () => {
-        if (pendingBatch.length === 0) return;
-        const toFlush = pendingBatch;
-        pendingBatch = [];
-        await saveTmdbBulk(toFlush);
-        setTmdbMap((prev) => {
-          const next = {...prev};
-          for (const item of toFlush) next[item.workId] = item;
-          return next;
-        });
-      };
-
-      async function worker() {
-        while (!controller.signal.aborted && cursor < targets.length) {
-          const work = targets[cursor++];
-          latestTitle = work.title;
-          try {
-            const entry = await enrichFilmFromTmdb(work, apiKey, controller.signal);
-            pendingBatch.push(entry);
-            if (entry.notFound) failed++;
-            else found++;
-          } catch {
-            if (controller.signal.aborted) break;
-            failed++;
-          }
-          done++;
-          if (pendingBatch.length >= 4 || done === targets.length) {
-            await flushPending();
-          }
-          setSyncProgress({
-            running: !controller.signal.aborted,
-            total: targets.length,
-            done,
-            found,
-            failed,
-            currentTitle: latestTitle,
-          });
-        }
-      }
-
-      await Promise.all(Array.from({length: CONCURRENCY}, () => worker()));
-      await flushPending();
-
-      setSyncProgress((prev) => ({...prev, running: false}));
-      batchAbortRef.current = null;
-    },
-    [apiKey, syncProgress.running],
-  );
-
-  const handleStartBatchSync = useCallback(
-    async (scope: 'filtered' | 'all') => {
-      const pool = scope === 'filtered' ? filteredWorks : works;
-      const targets = pool.filter((w) => !tmdbMapRef.current[w.id]);
-      await runBatchOnTargets(targets);
-    },
-    [filteredWorks, works, runBatchOnTargets],
-  );
-
-  const handleRetryNotFound = useCallback(async () => {
-    const notFoundIds = Object.values(tmdbMapRef.current)
-      .filter((e) => e.notFound)
-      .map((e) => e.workId);
-    if (notFoundIds.length === 0) return;
-    await deleteTmdbEntries(notFoundIds);
-    const notFoundSet = new Set(notFoundIds);
-    setTmdbMap((prev) => {
-      const next = {...prev};
-      for (const id of notFoundIds) delete next[id];
-      return next;
-    });
-    const targets = works.filter((w) => notFoundSet.has(w.id));
-    await runBatchOnTargets(targets);
-  }, [works, runBatchOnTargets]);
-
-  const handleStopBatchSync = useCallback(() => {
-    batchAbortRef.current?.abort();
-    setSyncProgress((prev) => ({...prev, running: false}));
-  }, []);
-
-  const handleExportCacheJson = useCallback(async () => {
-    return exportTmdbCacheToFile(tmdbMapRef.current, true);
-  }, []);
-
-  const handleImportCacheJson = useCallback(
-    async (
-      jsonText: string,
-    ): Promise<{imported: number; archiveImported?: number; error?: string}> => {
-      try {
-        const parsed = JSON.parse(jsonText);
-        const decoded = decodeCacheJson(parsed);
-        if (!decoded) {
-          return {imported: 0, error: 'Format JSON non reconnu.'};
-        }
-        const tmdbList = Object.values(decoded.tmdb);
-        const archiveList = Object.values(decoded.archive);
-        if (tmdbList.length === 0 && archiveList.length === 0) {
-          return {imported: 0, error: 'Aucune fiche TMDB valide trouvée dans ce fichier.'};
-        }
-        if (tmdbList.length > 0) {
-          await saveTmdbBulk(tmdbList);
-          setTmdbMap((prev) => {
-            const next = {...prev};
-            for (const entry of tmdbList) next[entry.workId] = entry;
-            return next;
-          });
-        }
-        if (archiveList.length > 0) {
-          await saveArchiveBulk(archiveList);
-        }
-        return {imported: tmdbList.length, archiveImported: archiveList.length};
-      } catch {
-        return {imported: 0, error: 'Le fichier JSON est invalide.'};
-      }
-    },
-    [],
-  );
-
-  const handleClearCache = useCallback(async () => {
-    await clearTmdbCacheStore();
-    setTmdbMap({});
-  }, []);
-
-  const handleImportCsvText = useCallback((csvText: string, label: string) => {
-    const parsed = parseCsvToCatalog(csvText);
-    setWorks(parsed.works);
-    setNotice(parsed.notice);
-    setCsvSourceLabel(label);
-    setIsCustomCsv(true);
-    setSavedCustomCsv(csvText, label);
-    setFilter(DEFAULT_FILTER_STATE);
-    setActiveCollectionLabel(null);
-    return {worksCount: parsed.works.length, filesCount: parsed.releases.length};
-  }, []);
-
-  const handleResetCsv = useCallback(() => {
-    setSavedCustomCsv(null);
-    setFilter(DEFAULT_FILTER_STATE);
-    setActiveCollectionLabel(null);
-    loadEmbeddedCsv();
-  }, [loadEmbeddedCsv]);
 
   const handleApplyCollection = useCallback(
     (patch: Partial<FilterState>, label: string) => {
@@ -584,22 +392,6 @@ export default function App() {
   }, []);
 
   const activeFiltersCount = countActiveFilters(filter);
-  const filteredUnenrichedCount = useMemo(
-    () => filteredWorks.filter((w) => !tmdbMap[w.id]).length,
-    [filteredWorks, tmdbMap],
-  );
-  const totalUnenrichedCount = useMemo(
-    () => works.filter((w) => !tmdbMap[w.id]).length,
-    [works, tmdbMap],
-  );
-  const notFoundCount = useMemo(
-    () => Object.values(tmdbMap).filter((e) => e.notFound).length,
-    [tmdbMap],
-  );
-  const estimatedCacheBytes = useMemo(
-    () => (settingsOpen && stats.enrichedCount > 0 ? estimateCompactCacheBytes(tmdbMap) : 0),
-    [settingsOpen, stats.enrichedCount, tmdbMap],
-  );
 
   return (
     <div className="min-h-screen bg-[#0B0B0C] text-[#F3EFE6]">
@@ -620,9 +412,7 @@ export default function App() {
           stats={stats}
           lang={tmdbLang}
           notice={notice}
-          hasTmdbKey={Boolean(apiKey)}
           onInspectSpotlight={(w) => setSelectedWorkId(w.id)}
-          onOpenSettings={() => setSettingsOpen(true)}
           onQuickFilter4K={() => {
             handleApplyCollection(
               {resolutions: ['4K'], sortBy: 'size', sortOrder: 'desc'},
@@ -639,7 +429,7 @@ export default function App() {
               Chargement de la cinémathèque…
             </p>
             <p className="mt-2 font-mono text-xs text-[#8A867E]">
-              Indexation des 1 737 fichiers Archive.org et extraction des spécifications techniques
+              Préparation du catalogue et des fiches cinéma
             </p>
           </div>
         ) : catalogError ? (
@@ -653,10 +443,10 @@ export default function App() {
             <p className="mt-2 text-sm text-[#A39F97]">{catalogError}</p>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => void loadCatalog()}
               className="mt-4 rounded-md bg-[#D4A359] px-4 py-2 text-xs font-semibold text-[#0B0B0C]"
             >
-              Importer un fichier CSV manuellement
+              Réessayer
             </button>
           </div>
         ) : activeTab === 'collections' ? (
@@ -734,7 +524,7 @@ export default function App() {
                   <input
                     type="search"
                     aria-label="Rechercher dans tout le catalogue"
-                    placeholder="Rechercher un titre, réalisateur, acteur, année, codec, identifiant Archive.org..."
+                    placeholder="Rechercher un titre, réalisateur, acteur, pays, langue, année, codec..."
                     value={filter.query}
                     onChange={(e) => updateFilter({query: e.target.value})}
                     className="w-full rounded-md border border-white/15 bg-[#141416] py-2.5 pl-10 pr-9 text-sm text-[#F3EFE6] placeholder:text-[#6E6B64] focus:border-[#D4A359]"
@@ -915,7 +705,6 @@ export default function App() {
                     <FilterSidebar
                       filter={filter}
                       facets={facets}
-                      enrichedCount={stats.enrichedCount}
                       onChange={updateFilter}
                       onReset={resetFilters}
                     />
@@ -941,7 +730,6 @@ export default function App() {
                   <FilterSidebar
                     filter={filter}
                     facets={facets}
-                    enrichedCount={stats.enrichedCount}
                     onChange={updateFilter}
                     onReset={resetFilters}
                   />
@@ -1079,13 +867,6 @@ export default function App() {
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <span>Métadonnées cinéma fournies par TMDB · Fichiers hébergés sur Archive.org</span>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="text-[#D4A359] underline-offset-4 hover:underline"
-            >
-              Exporter cache GitHub Pages
-            </button>
           </div>
         </div>
       </footer>
@@ -1111,33 +892,14 @@ export default function App() {
         />
       )}
 
-      {/* TMDB & Data Settings Modal */}
+      {/* User Settings Modal */}
       {settingsOpen && (
         <DataSettingsModal
           apiKey={apiKey}
           tmdbLang={tmdbLang}
-          autoEnrichVisible={autoEnrichVisible}
-          totalWorks={stats.totalWorks}
-          enrichedCount={stats.enrichedCount}
-          notFoundCount={notFoundCount}
-          estimatedCacheBytes={estimatedCacheBytes}
-          filteredUnenrichedCount={filteredUnenrichedCount}
-          totalUnenrichedCount={totalUnenrichedCount}
-          csvSourceLabel={csvSourceLabel}
-          isCustomCsv={isCustomCsv}
-          syncProgress={syncProgress}
           onClose={() => setSettingsOpen(false)}
           onSaveApiKey={handleSaveApiKey}
           onChangeTmdbLang={handleChangeTmdbLang}
-          onChangeAutoEnrich={handleChangeAutoEnrich}
-          onStartBatchSync={handleStartBatchSync}
-          onRetryNotFound={handleRetryNotFound}
-          onStopBatchSync={handleStopBatchSync}
-          onExportCacheJson={handleExportCacheJson}
-          onImportCacheJson={handleImportCacheJson}
-          onClearCache={handleClearCache}
-          onImportCsvText={handleImportCsvText}
-          onResetCsv={handleResetCsv}
         />
       )}
     </div>

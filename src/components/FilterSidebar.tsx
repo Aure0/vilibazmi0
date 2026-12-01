@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 import {ChevronDown, ChevronUp, RotateCcw} from 'lucide-react';
 import type {
   AudioFormat,
@@ -9,15 +9,15 @@ import type {
   RuntimeBucket,
   SourceType,
   SubtitleStatus,
-  TmdbFilterStatus,
   VideoCodec,
 } from '../types/film';
 import {countActiveFilters} from '../utils/filterEngine';
+import {normalizeForKey} from '../utils/csvParser';
+import {formatCountryName, formatLanguageName} from '../utils/format';
 
 interface FilterSidebarProps {
   filter: FilterState;
   facets: CatalogFacets;
-  enrichedCount: number;
   onChange: (patch: Partial<FilterState>) => void;
   onReset: () => void;
 }
@@ -78,11 +78,48 @@ function FilterGroup({
 export function FilterSidebar({
   filter,
   facets,
-  enrichedCount,
   onChange,
   onReset,
 }: FilterSidebarProps) {
   const activeCount = countActiveFilters(filter);
+  const [countrySearch, setCountrySearch] = useState('');
+  const [showAllCountries, setShowAllCountries] = useState(false);
+  const [langSearch, setLangSearch] = useState('');
+  const [showAllLangs, setShowAllLangs] = useState(false);
+
+  const visibleCountries = useMemo(() => {
+    const q = countrySearch.trim() ? normalizeForKey(countrySearch) : '';
+    const matches = q
+      ? facets.countries.filter((c) => {
+          const name = normalizeForKey(formatCountryName(c.value));
+          return name.includes(q) || c.value.toLowerCase().includes(q);
+        })
+      : facets.countries;
+
+    if (q || showAllCountries) return matches;
+    const base = matches.slice(0, 18);
+    const activeExtras = matches.filter(
+      (c) => filter.countries.includes(c.value) && !base.some((b) => b.value === c.value),
+    );
+    return [...activeExtras, ...base];
+  }, [facets.countries, countrySearch, showAllCountries, filter.countries]);
+
+  const visibleLanguages = useMemo(() => {
+    const q = langSearch.trim() ? normalizeForKey(langSearch) : '';
+    const matches = q
+      ? facets.languages.filter((l) => {
+          const name = normalizeForKey(formatLanguageName(l.value));
+          return name.includes(q) || l.value.toLowerCase().includes(q);
+        })
+      : facets.languages;
+
+    if (q || showAllLangs) return matches;
+    const base = matches.slice(0, 16);
+    const activeExtras = matches.filter(
+      (l) => filter.languages.includes(l.value) && !base.some((b) => b.value === l.value),
+    );
+    return [...activeExtras, ...base];
+  }, [facets.languages, langSearch, showAllLangs, filter.languages]);
 
   return (
     <aside
@@ -232,7 +269,7 @@ export function FilterSidebar({
 
         <div>
           <label htmlFor="filter-subs" className="block text-[11px] text-[#8A867E]">
-            Sous-titres anglais (CSV)
+            Sous-titres anglais
           </label>
           <select
             id="filter-subs"
@@ -460,181 +497,208 @@ export function FilterSidebar({
         </div>
       </FilterGroup>
 
-      {/* SECTION 3: MÉTADONNÉES TMDB */}
+      {/* SECTION 3: MÉTADONNÉES CINÉMATOGRAPHIQUES */}
       <FilterGroup
-        title="Critères TMDB (Genres, Pays, Note)"
-        defaultOpen={enrichedCount > 0}
+        title="Genres, Pays, Langue & Note"
+        defaultOpen={true}
         activeCount={
           filter.genres.length +
           filter.countries.length +
           filter.languages.length +
           (filter.minRating !== null ? 1 : 0) +
-          (filter.runtimeBucket !== 'all' ? 1 : 0) +
-          (filter.tmdbStatus !== 'all' ? 1 : 0)
+          (filter.runtimeBucket !== 'all' ? 1 : 0)
         }
       >
-        {enrichedCount === 0 ? (
-          <p className="text-xs leading-relaxed text-[#8A867E]">
-            Connectez une clé TMDB ou importez un fichier{' '}
-            <span className="font-mono text-[#A39F97]">tmdb-cache.json</span> pour
-            activer les filtres par genres, pays, langue originale, durée et note TMDB.
-          </p>
-        ) : (
-          <>
-            {facets.genres.length > 0 && (
-              <div>
-                <span className="block text-[11px] text-[#8A867E]">Genres TMDB</span>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {facets.genres.map((g) => {
-                    const active = filter.genres.includes(g.value);
-                    return (
-                      <button
-                        key={g.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          onChange({
-                            genres: toggleArrayValue<string>(filter.genres, g.value),
-                          })
-                        }
-                        className={`rounded border px-2 py-1 text-[11px] transition-colors whitespace-nowrap ${
-                          active
-                            ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
-                            : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
-                        }`}
-                      >
-                        {g.value}{' '}
-                        <span className="font-mono text-[10px] opacity-70 tabular-nums">
-                          {g.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label htmlFor="filter-rating" className="block text-[11px] text-[#8A867E]">
-                  Note TMDB min.
-                </label>
-                <select
-                  id="filter-rating"
-                  value={filter.minRating ?? ''}
-                  onChange={(e) =>
-                    onChange({
-                      minRating: e.target.value === '' ? null : parseFloat(e.target.value),
-                    })
-                  }
-                  className="mt-1 w-full rounded border border-white/10 bg-[#17171A] px-2 py-1.5 font-mono text-xs text-[#F3EFE6]"
-                >
-                  <option value="">Toutes</option>
-                  <option value="8">≥ 8.0 / 10</option>
-                  <option value="7.5">≥ 7.5 / 10</option>
-                  <option value="7">≥ 7.0 / 10</option>
-                  <option value="6">≥ 6.0 / 10</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="filter-runtime" className="block text-[11px] text-[#8A867E]">
-                  Durée
-                </label>
-                <select
-                  id="filter-runtime"
-                  value={filter.runtimeBucket}
-                  onChange={(e) =>
-                    onChange({runtimeBucket: e.target.value as RuntimeBucket})
-                  }
-                  className="mt-1 w-full rounded border border-white/10 bg-[#17171A] px-2 py-1.5 text-xs text-[#F3EFE6]"
-                >
-                  <option value="all">Toutes</option>
-                  <option value="short">Court (&lt; 60 min)</option>
-                  <option value="standard">Long (60–150 min)</option>
-                  <option value="epic">Fleuve (&gt; 2h30)</option>
-                </select>
-              </div>
+        {facets.genres.length > 0 && (
+          <div>
+            <span className="block text-[11px] text-[#8A867E]">Genres</span>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {facets.genres.map((g) => {
+                const active = filter.genres.includes(g.value);
+                return (
+                  <button
+                    key={g.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange({
+                        genres: toggleArrayValue<string>(filter.genres, g.value),
+                      })
+                    }
+                    className={`rounded border px-2 py-1 text-[11px] transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
+                        : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
+                    }`}
+                  >
+                    {g.value}{' '}
+                    <span className="font-mono text-[10px] opacity-70 tabular-nums">
+                      {g.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-
-            {facets.countries.length > 0 && (
-              <div>
-                <span className="block text-[11px] text-[#8A867E]">Pays (ISO)</span>
-                <div className="mt-1.5 flex max-h-28 flex-wrap gap-1 overflow-y-auto pr-1">
-                  {facets.countries.slice(0, 24).map((c) => {
-                    const active = filter.countries.includes(c.value);
-                    return (
-                      <button
-                        key={c.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          onChange({
-                            countries: toggleArrayValue<string>(filter.countries, c.value),
-                          })
-                        }
-                        className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                          active
-                            ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
-                            : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
-                        }`}
-                      >
-                        {c.value} ({c.count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {facets.languages.length > 0 && (
-              <div>
-                <span className="block text-[11px] text-[#8A867E]">Langue originale</span>
-                <div className="mt-1.5 flex max-h-24 flex-wrap gap-1 overflow-y-auto pr-1">
-                  {facets.languages.slice(0, 18).map((l) => {
-                    const active = filter.languages.includes(l.value);
-                    return (
-                      <button
-                        key={l.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          onChange({
-                            languages: toggleArrayValue<string>(filter.languages, l.value),
-                          })
-                        }
-                        className={`rounded border px-2 py-0.5 font-mono text-[11px] uppercase transition-colors ${
-                          active
-                            ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
-                            : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
-                        }`}
-                      >
-                        {l.value} ({l.count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </>
+          </div>
         )}
 
-        <div>
-          <label htmlFor="filter-tmdb-status" className="block text-[11px] text-[#8A867E]">
-            Statut d&apos;enrichissement TMDB
-          </label>
-          <select
-            id="filter-tmdb-status"
-            value={filter.tmdbStatus}
-            onChange={(e) =>
-              onChange({tmdbStatus: e.target.value as TmdbFilterStatus})
-            }
-            className="mt-1 w-full rounded border border-white/10 bg-[#17171A] px-2.5 py-1.5 text-xs text-[#F3EFE6]"
-          >
-            <option value="all">Tous les films</option>
-            <option value="enriched">Enrichis TMDB uniquement</option>
-            <option value="unenriched">Non encore enrichis</option>
-          </select>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor="filter-rating" className="block text-[11px] text-[#8A867E]">
+              Note min.
+            </label>
+            <select
+              id="filter-rating"
+              value={filter.minRating ?? ''}
+              onChange={(e) =>
+                onChange({
+                  minRating: e.target.value === '' ? null : parseFloat(e.target.value),
+                })
+              }
+              className="mt-1 w-full rounded border border-white/10 bg-[#17171A] px-2 py-1.5 font-mono text-xs text-[#F3EFE6]"
+            >
+              <option value="">Toutes</option>
+              <option value="8">≥ 8.0 / 10</option>
+              <option value="7.5">≥ 7.5 / 10</option>
+              <option value="7">≥ 7.0 / 10</option>
+              <option value="6">≥ 6.0 / 10</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="filter-runtime" className="block text-[11px] text-[#8A867E]">
+              Durée
+            </label>
+            <select
+              id="filter-runtime"
+              value={filter.runtimeBucket}
+              onChange={(e) =>
+                onChange({runtimeBucket: e.target.value as RuntimeBucket})
+              }
+              className="mt-1 w-full rounded border border-white/10 bg-[#17171A] px-2 py-1.5 text-xs text-[#F3EFE6]"
+            >
+              <option value="all">Toutes</option>
+              <option value="short">Court (&lt; 60 min)</option>
+              <option value="standard">Long (60–150 min)</option>
+              <option value="epic">Fleuve (&gt; 2h30)</option>
+            </select>
+          </div>
         </div>
+
+        {facets.countries.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="filter-country-search" className="text-[11px] text-[#8A867E]">
+                Pays d&apos;origine ({facets.countries.length})
+              </label>
+              {!countrySearch.trim() && facets.countries.length > 18 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCountries((v) => !v)}
+                  className="text-[11px] text-[#D4A359] hover:text-[#E2B671]"
+                >
+                  {showAllCountries ? 'Réduire' : 'Tout afficher'}
+                </button>
+              )}
+            </div>
+            <input
+              id="filter-country-search"
+              type="search"
+              value={countrySearch}
+              onChange={(e) => setCountrySearch(e.target.value)}
+              placeholder="Filtrer un pays (ex. Japon, URSS...)"
+              className="mt-1.5 w-full rounded border border-white/10 bg-[#17171A] px-2.5 py-1 text-xs text-[#F3EFE6] placeholder:text-[#6E6B64]"
+            />
+            <div className="mt-1.5 flex max-h-36 flex-wrap gap-1 overflow-y-auto pr-1">
+              {visibleCountries.map((c) => {
+                const active = filter.countries.includes(c.value);
+                const label = formatCountryName(c.value);
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange({
+                        countries: toggleArrayValue<string>(filter.countries, c.value),
+                      })
+                    }
+                    className={`rounded border px-2 py-0.5 text-[11px] transition-colors ${
+                      active
+                        ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
+                        : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
+                    }`}
+                  >
+                    {label}{' '}
+                    <span className="font-mono text-[10px] opacity-70 tabular-nums">
+                      {c.count}
+                    </span>
+                  </button>
+                );
+              })}
+              {visibleCountries.length === 0 && (
+                <span className="text-[11px] text-[#6E6B64]">Aucun pays trouvé</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {facets.languages.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="filter-language-search" className="text-[11px] text-[#8A867E]">
+                Langue originale ({facets.languages.length})
+              </label>
+              {!langSearch.trim() && facets.languages.length > 16 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLangs((v) => !v)}
+                  className="text-[11px] text-[#D4A359] hover:text-[#E2B671]"
+                >
+                  {showAllLangs ? 'Réduire' : 'Tout afficher'}
+                </button>
+              )}
+            </div>
+            <input
+              id="filter-language-search"
+              type="search"
+              value={langSearch}
+              onChange={(e) => setLangSearch(e.target.value)}
+              placeholder="Filtrer une langue (ex. Japonais, Cantonais...)"
+              className="mt-1.5 w-full rounded border border-white/10 bg-[#17171A] px-2.5 py-1 text-xs text-[#F3EFE6] placeholder:text-[#6E6B64]"
+            />
+            <div className="mt-1.5 flex max-h-32 flex-wrap gap-1 overflow-y-auto pr-1">
+              {visibleLanguages.map((l) => {
+                const active = filter.languages.includes(l.value);
+                const label = formatLanguageName(l.value);
+                return (
+                  <button
+                    key={l.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange({
+                        languages: toggleArrayValue<string>(filter.languages, l.value),
+                      })
+                    }
+                    className={`rounded border px-2 py-0.5 text-[11px] transition-colors ${
+                      active
+                        ? 'border-[#D4A359] bg-[#D4A359]/15 text-[#F3EFE6]'
+                        : 'border-white/10 bg-[#17171A] text-[#A39F97] hover:border-white/25'
+                    }`}
+                  >
+                    {label}{' '}
+                    <span className="font-mono text-[10px] opacity-70 tabular-nums">
+                      {l.count}
+                    </span>
+                  </button>
+                );
+              })}
+              {visibleLanguages.length === 0 && (
+                <span className="text-[11px] text-[#6E6B64]">Aucune langue trouvée</span>
+              )}
+            </div>
+          </div>
+        )}
       </FilterGroup>
     </aside>
   );

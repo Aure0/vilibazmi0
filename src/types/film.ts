@@ -183,8 +183,6 @@ export type TmdbLanguage = 'fr-FR' | 'en-US';
 
 export type RuntimeBucket = 'all' | 'short' | 'standard' | 'epic';
 
-export type TmdbFilterStatus = 'all' | 'enriched' | 'unenriched';
-
 export interface FilterState {
   query: string;
   genres: string[];
@@ -196,7 +194,6 @@ export interface FilterState {
   languages: string[];
   minRating: number | null;
   runtimeBucket: RuntimeBucket;
-  tmdbStatus: TmdbFilterStatus;
   resolutions: ResolutionTier[];
   sources: SourceType[];
   videoCodecs: VideoCodec[];
@@ -217,6 +214,7 @@ export interface CatalogStats {
   totalFiles: number;
   totalSizeTb: number;
   totalDirectors: number;
+  totalCountries: number;
   uhd4kCount: number;
   remuxCount: number;
   multiVersionWorks: number;
