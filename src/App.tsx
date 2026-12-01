@@ -31,6 +31,7 @@ import {
 } from './utils/filterEngine';
 import {decodeCacheJson, estimateCompactCacheBytes} from './utils/cacheCodec';
 import {formatSizeAuto} from './utils/format';
+import {resolveAssetUrl} from './utils/assetUrl';
 import {
   clearTmdbCacheStore,
   deleteTmdbEntries,
@@ -65,8 +66,9 @@ import {
   DataSettingsModal,
 } from './components/DataSettingsModal';
 
-const DEFAULT_CSV_URL =
-  './assets/aistudio/vilibazmio_archive.xlsx_-_Films_ef59c7e6.csv';
+const DEFAULT_CSV_URL = resolveAssetUrl(
+  'assets/aistudio/vilibazmio_archive.xlsx_-_Films_ef59c7e6.csv',
+);
 const PAGE_SIZE = 48;
 
 const SORT_OPTIONS: {value: SortField; label: string}[] = [
@@ -147,6 +149,9 @@ export default function App() {
       const res = await fetch(DEFAULT_CSV_URL);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
+      if (/^\s*<!doctype\s+html/i.test(text) || /^\s*<html/i.test(text)) {
+        throw new Error('Réponse HTML inattendue au lieu du fichier CSV');
+      }
       const parsed = parseCsvToCatalog(text);
       setWorks(parsed.works);
       setNotice(parsed.notice);

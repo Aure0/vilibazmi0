@@ -8,6 +8,7 @@ import {
   decodeCacheJson,
   encodeCompactCache,
 } from '../utils/cacheCodec';
+import {resolveAssetUrl} from '../utils/assetUrl';
 
 const DB_NAME = 'vilibazmio_cinematheque_db';
 const DB_VERSION = 1;
@@ -230,7 +231,7 @@ export async function saveArchiveBulk(entries: ArchiveOrgInspection[]): Promise<
  */
 export async function loadStaticTmdbCacheJson(): Promise<DecodedCacheBundle | null> {
   try {
-    const res = await fetch('./tmdb-cache.json', {cache: 'no-cache'});
+    const res = await fetch(resolveAssetUrl('tmdb-cache.json'), {cache: 'no-cache'});
     if (!res.ok) return null;
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('json') && !contentType.includes('text/plain')) return null;

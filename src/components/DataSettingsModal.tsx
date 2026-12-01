@@ -446,8 +446,10 @@ export function DataSettingsModal({
                 API) et placez-le dans{' '}
                 <span className="font-mono text-[#F3EFE6]">public/tmdb-cache.json</span> de
                 votre dépôt GitHub (ou lancez{' '}
-                <span className="font-mono text-[#F3EFE6]">npm run sync-tmdb</span>). Le site
-                charge ce fichier automatiquement au démarrage et le met en cache localement.
+                <span className="font-mono text-[#F3EFE6]">npm run sync-tmdb</span>). Dans{' '}
+                <span className="font-mono text-[#F3EFE6]">Settings → Pages</span>, vérifiez
+                que la source est réglée sur{' '}
+                <span className="font-mono text-[#F3EFE6]">GitHub Actions</span>.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5">
